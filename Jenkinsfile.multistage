@@ -1,0 +1,52 @@
+pipeline {
+  agent any
+  stages {
+    stage('Checkout') {
+      steps { checkout scm }
+    }
+
+    stage('Java: Build & Test') {
+      agent {
+        docker { image 'maven:3.9.9-jdk-17-slim' }
+      }
+      steps {
+        sh 'mvn -B -DskipTests clean compile'
+        sh 'mvn -B test'
+      }
+      post { always { junit 'target/surefire-reports/*.xml' } }
+    }
+
+    stage('Python: Run Behave and generate agent prompt') {
+      agent {
+        docker { image 'python:3.11-slim' }
+      }
+      environment {
+        VENV = '.venv'
+      }
+      steps {
+        sh '''
+        python -m venv $VENV
+        . $VENV/bin/activate
+        pip install --upgrade pip
+        if [ -f requirements-app.txt ]; then pip install -r requirements-app.txt; fi
+        if [ -f requirements.txt ]; then pip install -r requirements.txt || true; fi
+        # Run Behave to generate JSON report
+        $VENV/bin/python -m behave --format json.pretty --outfile report.json
+        # Generate agent prompt from report
+        $VENV/bin/python agent_stub.py > agent_prompt.txt || true
+        '''
+      }
+      post {
+        always {
+          archiveArtifacts artifacts: 'report.json,agent_prompt.txt', fingerprint: true
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      echo 'Pipeline finished.'
+    }
+  }
+}
